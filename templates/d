@@ -1,0 +1,162 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <title>home Page</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      font-family: inherit;
+    }
+
+    body {
+      background-image: url('static/te.jpg');
+      background-size: cover;
+      background-repeat: no-repeat;
+      height: 100vh;
+      display: flex;
+      justify-content: center;
+      align-items: center;
+    }
+
+    form {
+      background-color: rgb(118, 194, 194);
+      padding: 30px;
+      border-radius: 30px;
+      width: 350px;
+      text-align: center;
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      gap: 15px;
+      box-shadow: 0 4px 10px rgba(0, 0, 0, 0.2);
+    }
+
+    h1 {
+      grid-column: 1 / 3;
+      font-size: x-large;
+      color: rgb(13, 66, 66);
+      margin-bottom: 10px;
+    }
+button {
+  width: 120px;
+  height: 45px;
+  border: none;
+  border-radius: 50px;
+  background-color: rgba(13, 66, 66);
+  color: rgb(118, 194, 194);
+  font-size: medium;
+  cursor: pointer;
+}
+
+button:hover {
+  background-color: rgb(10, 50, 50);
+}
+  </style>
+</head>
+<body>
+  <form>
+    <h1>Welcome to the Heart Disease detection system</h1>
+    <button type="button" onclick="location.href='/fileup'">train File</button>
+
+    {% if session.trained %}
+      <button type="button" onclick="location.href='/predict'">Predict Data</button>
+      <button type="button" onclick="location.href='/performance'">Performance Analysis</button>
+      <button type="button" onclick="location.href='/chart'">Chart</button>
+      <button type="button" class="full-width" onclick="location.href='/my-predictions'">Predict Result</button>
+      <button type="button" class="full-width" onclick="location.href='/users'">View All User</button>
+    {% else %}
+      <button disabled>Predict Data</button>
+      <button disabled>Performance Analysis</button>
+      <button disabled>Chart</button>
+      <button type="button" class="full-width" onclick="location.href='/my-predictions'">Predict Result</button>
+      <button disabled class="full-width">View All User</button>
+    {% endif %}
+
+  </form>
+</body>
+</html>
+
+
+
+
+
+
+
+
+@app.route('/fileup', methods=['GET', 'POST'])
+def fileup():
+    if 'email' not in session:
+        return redirect('/login')
+
+    global X_train, X_test, y_train, y_test, model
+    global logreg, svm, rf, knn, dt, xgb
+    global column_names
+
+    table_html = ''
+    accuracy = None
+    message = None
+
+    if request.method == 'POST':
+        try:
+            file = request.files.get('file')
+            if not file:
+                message = "Please upload a file."
+                return render_template('fileup.html', message=message, table_html=table_html, accuracy=accuracy)
+
+            df = pd.read_csv(file)
+            column_names = list(df.columns[:-1])
+            X = df.iloc[:, :-1]
+            y = df.iloc[:, -1]
+
+            table_html = df.to_html(classes='table table-bordered', header="true", index=False)
+
+            X_train, X_test, y_train, y_test = train_test_split(X, y, test_size=0.2, random_state=42)
+
+            # Initialize models
+            logreg = LogisticRegression(max_iter=1000)
+            svm = SVC(probability=True)
+            rf = RandomForestClassifier()
+            knn = KNeighborsClassifier()
+            dt = DecisionTreeClassifier()
+            xgb = XGBClassifier(verbosity=0)
+
+            # Train individual models
+            for clf in [logreg, svm, rf, knn, dt, xgb]:
+                clf.fit(X_train, y_train)
+
+            # Train VotingClassifier
+            model = VotingClassifier(estimators=[
+                ('lr', logreg), ('svm', svm), ('rf', rf),
+                ('knn', knn), ('xgb', xgb), ('dt', dt)
+            ], voting='soft')
+            model.fit(X_train, y_train)
+
+            # Accuracy scores
+            accs = {
+                'LogisticRegression': accuracy_score(y_test, logreg.predict(X_test)) * 100,
+                'SVM': accuracy_score(y_test, svm.predict(X_test)) * 100,
+                'RandomForest': accuracy_score(y_test, rf.predict(X_test)) * 100,
+                'KNN': accuracy_score(y_test, knn.predict(X_test)) * 100,
+                'DecisionTree': accuracy_score(y_test, dt.predict(X_test)) * 100,
+                'XGBoost': accuracy_score(y_test, xgb.predict(X_test)) * 100,
+                'VotingClassifier': accuracy_score(y_test, model.predict(X_test)) * 100,
+            }
+
+            accuracy = accs['VotingClassifier']  # Show Voting accuracy on page
+
+            # Save accuracy comparison chart
+            os.makedirs('static/graphs', exist_ok=True)
+            plt.figure(figsize=(10, 6))
+            plt.bar(accs.keys(), accs.values(), color='skyblue')
+            plt.xticks(rotation=45)
+            plt.ylabel('Accuracy (%)')
+            plt.title('Model Accuracy Comparison')
+            plt.tight_layout()
+            plt.savefig('static/graphs/acc_cmp.png')
+            plt.close()
+
+            message = "Model trained and chart saved!"
+
+        except Exception as e:
+            message = f"Error: {e}"
+
+    return render_template('fileup.html', message=message, table_html=table_html, accuracy=accuracy)
